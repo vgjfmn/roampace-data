@@ -150,6 +150,107 @@ def main(src, dst):
         efA[small] &= ~np.uint8(bits)
         print(f'flags {bits}: cleared {int(small.sum())} edges in small components')
     ef = array('B', efA.tobytes())
+    # ---- 合併只是被切開的路段（度數 2、通行方向相容的節點），再用 Douglas-Peucker 簡化形狀點 ----
+    # 為了大國的記憶體：全部用緊湊陣列，找到一條鏈就立刻輸出，不暫存所有鏈
+    del h, ids, lat, lng, start, flags, uniq, inv, cnt, is_j, jid, first_pos, node_of, jl, order
+    import gc; gc.collect()
+    ef_np = np.frombuffer(ef, dtype=np.uint8)
+    alive = np.nonzero(ef_np != 0)[0]
+    deg = np.bincount(euA[alive], minlength=jcount) + np.bincount(evA[alive], minlength=jcount)
+    ends_node = np.concatenate([euA[alive], evA[alive]]); ends_code = np.concatenate([alive * 2, alive * 2 + 1]).astype(np.int64)
+    keep = deg[ends_node] == 2
+    ends_node = ends_node[keep]; ends_code = ends_code[keep]
+    o = np.argsort(ends_node, kind='stable'); ends_node = ends_node[o]; ends_code = ends_code[o]
+    incA_np = np.full(jcount, -1, dtype=np.int64); incB_np = np.full(jcount, -1, dtype=np.int64)
+    incA_np[ends_node[0::2]] = ends_code[0::2]; incB_np[ends_node[1::2]] = ends_code[1::2]
+    del ends_node, ends_code, keep, o
+    incA = array('q', incA_np.tobytes()); incB = array('q', incB_np.tobytes()); del incA_np, incB_np
+    U = array('i', euA.astype(np.int32).tobytes()); V = array('i', evA.astype(np.int32).tobytes())
+    F = ef; D = array('i', deg.astype(np.int32).tobytes()); del deg
+    gs0 = gs; el0 = el; G0lat = glat; G0lng = glng
+    JL = array('i', jlat.astype(np.int32).tobytes()); JG = array('i', jlng.astype(np.int32).tobytes())
+
+    def tf(e, rev):
+        f = F[e]
+        return (f & 1) | ((f & 2) << 1) | ((f & 4) >> 1) if rev else f
+
+    TOL2 = 2.0 * 2.0  # metres^2
+
+    def dp(xs, ys):
+        n = len(xs)
+        if n <= 2: return [0, n - 1] if n == 2 else [0]
+        kx = math.cos(math.radians(xs[0] / 1e6)) * 0.111195; ky = 0.111195
+        keepf = bytearray(n); keepf[0] = keepf[-1] = 1
+        stack = [(0, n - 1)]
+        while stack:
+            i, j = stack.pop()
+            if j <= i + 1: continue
+            ax, ay = ys[i] * kx, xs[i] * ky; dx, dy = ys[j] * kx - ax, xs[j] * ky - ay; L2 = dx * dx + dy * dy
+            best, bk = -1.0, -1
+            for k in range(i + 1, j):
+                px, py = ys[k] * kx - ax, xs[k] * ky - ay
+                if L2 == 0: d = px * px + py * py
+                else:
+                    t = (px * dx + py * dy) / L2
+                    t = 0.0 if t < 0 else 1.0 if t > 1 else t
+                    qx, qy = px - t * dx, py - t * dy; d = qx * qx + qy * qy
+                if d > best: best, bk = d, k
+            if best > TOL2:
+                keepf[bk] = 1; stack.append((i, bk)); stack.append((bk, j))
+        return [k for k in range(n) if keepf[k]]
+
+    ceu = array('i'); cev = array('i'); cel = array('f'); cef = array('B'); cgs = array('i', [0]); cglat = array('i'); cglng = array('i')
+    visited = bytearray(E)
+    nchains = 0
+    for e0 in alive.tolist():
+        if visited[e0]: continue
+        visited[e0] = 1
+        fwd = [(e0, False)]; back = []
+        for direction in (1, -1):
+            cur, rev = e0, False
+            while True:
+                n = (U[cur] if rev else V[cur]) if direction == 1 else (V[cur] if rev else U[cur])
+                if D[n] != 2: break
+                a, b = incA[n], incB[n]
+                if a >> 1 == cur and b >> 1 == cur: break
+                oc = b if a >> 1 == cur else a
+                oe = oc >> 1
+                orev = (oc & 1) == 1 if direction == 1 else (oc & 1) == 0
+                if visited[oe] or tf(oe, orev) != tf(cur, rev): break
+                visited[oe] = 1
+                (fwd if direction == 1 else back).append((oe, orev)); cur, rev = oe, orev
+        back.reverse(); ch = back + fwd
+        la = []; lo = []; length = 0.0
+        for e, rev in ch:
+            a, b = gs0[e], gs0[e + 1]
+            pla = [JL[U[e]]]; pla.extend(G0lat[a:b]); pla.append(JL[V[e]])
+            plo = [JG[U[e]]]; plo.extend(G0lng[a:b]); plo.append(JG[V[e]])
+            if rev: pla.reverse(); plo.reverse()
+            if la: del pla[0]; del plo[0]
+            la += pla; lo += plo; length += el0[e]
+        e1, r0 = ch[0]; e2, r1 = ch[-1]
+        ks = dp(la, lo)
+        for k in ks[1:-1]:
+            cglat.append(la[k]); cglng.append(lo[k])
+        ceu.append(V[e1] if r0 else U[e1]); cev.append(U[e2] if r1 else V[e2]); cel.append(length); cef.append(tf(e1, r0)); cgs.append(len(cglat))
+        nchains += 1
+    del visited, incA, incB, U, V, D, gs0, el0, G0lat, G0lng, JL, JG, alive
+    gc.collect()
+    print(f'chains {nchains}  ({time.time()-t0:.0f}s)')
+    # 只保留還是端點的節點，依網格重新編號
+    used = np.zeros(jcount, dtype=bool); ceuA = np.frombuffer(ceu, dtype=np.int32); cevA = np.frombuffer(cev, dtype=np.int32)
+    used[ceuA] = True; used[cevA] = True
+    old = np.nonzero(used)[0]
+    nlat = jlat[old]; nlng = jlng[old]
+    order = np.lexsort((np.floor(nlng / 1e6 / CELL), np.floor(nlat / 1e6 / CELL)))
+    old = old[order]; jlat = nlat[order]; jlng = nlng[order]
+    remap = np.full(jcount, -1, dtype=np.int32); remap[old] = np.arange(len(old), dtype=np.int32)
+    jcount = len(old)
+    euA = remap[ceuA]; evA = remap[cevA]
+    el = cel; ef = cef; gs = cgs; glat = cglat; glng = cglng
+    E = len(ceu); G = len(cglat)
+    print(f'after merge: nodes {jcount}, edges {E}, shape points {G}  ({time.time()-t0:.0f}s)')
+
     # adjacency CSR
     owners = np.concatenate([euA, evA]); entries = np.concatenate([np.arange(E) * 2, np.arange(E) * 2 + 1]).astype(np.int32)
     o = np.argsort(owners, kind='stable'); entries = entries[o]
