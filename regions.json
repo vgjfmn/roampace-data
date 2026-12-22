@@ -1,0 +1,49 @@
+{
+ "format": 1,
+ "regions": [
+  {
+   "id": "taiwan",
+   "version": "2026-12-22",
+   "name": {
+    "en": "Taiwan",
+    "zh-Hant": "台灣",
+    "zh-Hans": "台湾",
+    "ja": "台湾",
+    "ko": "대만",
+    "de": "Taiwan",
+    "fr": "Taïwan",
+    "es": "Taiwán",
+    "th": "ไต้หวัน",
+    "vi": "Đài Loan",
+    "pt": "Taiwan",
+    "id": "Taiwan"
+   },
+   "bbox": [
+    21.897327,
+    118.123074,
+    26.383058,
+    122.083821
+   ],
+   "size": 110303128,
+   "sha256": "38e1ba75c9c4decb259eeb8df693fe928284be4588eda0b8f8293aebbf587309",
+   "gzSize": 55827426,
+   "parts": [
+    {
+     "file": "taiwan/taiwan.rpg.gz.00",
+     "size": 20971520,
+     "sha256": "cad896fb45fe7e1fde7a83b0db92c026be51d472f6d22c366006ded15b924de6"
+    },
+    {
+     "file": "taiwan/taiwan.rpg.gz.01",
+     "size": 20971520,
+     "sha256": "0177410af451dd4c578a44dd002bb495f865c81b7d92244c535599d68f3267cc"
+    },
+    {
+     "file": "taiwan/taiwan.rpg.gz.02",
+     "size": 13884386,
+     "sha256": "aebadc0c46130205cd6f2563121277328e9e3cb9aaaffec479ce93c542a6c91d"
+    }
+   ]
+  }
+ ]
+}
