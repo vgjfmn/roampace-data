@@ -21,9 +21,7 @@ def main(country, work, dst, out):
         z = np.load(f'{work}/rast/{src}.npz'); lab = z['lab']; ids = list(z['ids']); names = json.load(open(f'{work}/rast/{src}.json'))
         for i, rid in enumerate(ids):
             xz = f'{work}/out/{src}/{rid}.rpk.xz'
-            if not os.path.exists(xz):
-                assert rid in ('alaska', 'hawaii'), f'missing {xz}'   # 目前的來源檔沒有這兩州
-                print('skip', rid); continue
+            if not os.path.exists(xz): raise SystemExit(f'missing {xz}')
             raw = lzma.open(xz).read(); assert raw[:4] == b'RPK1'
             _, n, e, g, q, cell = struct.unpack('<6i', raw[4:28])
             v = varints(raw[28:28 + n * 10], n * 2); la = np.cumsum(v[:n]) * q / 1e6; lo = np.cumsum(v[n:]) * q / 1e6

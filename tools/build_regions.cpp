@@ -1,6 +1,6 @@
 // 從 OSM .pbf 一次切出多個地區的 RoamPace 路網（RPK1 精簡格式；手機下載後由 RoadPack.kt 還原成 RPG1）。
 //   g++ -O3 -march=native -std=c++20 -pthread build_regions.cpp -lz -o build_regions
-//   build_regions <in.osm.pbf> <raster.bin> <outdir>
+//   build_regions <in.osm.pbf> <raster.bin> <outdir> [clip]
 // raster.bin 由 region_raster.py 產生：每格 0.02 度，屬於哪些地區（位元遮罩，邊界互相重疊幾公里）。
 // 資料 © OpenStreetMap contributors，ODbL。
 #include <zlib.h>
@@ -62,6 +62,12 @@ static u64 hilbert(u32 x, u32 y) { u64 d = 0; for (u32 s = 1u << 25; s; s >>= 1)
 static void pv(vector<u8>& o, u64 v) { while (v > 127) { o.push_back(v | 128); v >>= 7; } o.push_back(v); }
 static void pz(vector<u8>& o, i64 v) { pv(o, u64(v << 1) ^ u64(v >> 63)); }
 
+template <class F> static void eachDense(const vector<u8>& d, F f) { R r{d.data(), d.data() + d.size()}; i64 gran = 100, oa = 0, oo = 0; vector<R> gs;
+  while (r.more()) { u64 k = r.v(); if (k == (2 << 3 | 2)) gs.push_back(r.sub()); else if (k == (17 << 3)) gran = r.v(); else if (k == (19 << 3)) oa = r.v(); else if (k == (20 << 3)) oo = r.v(); else r.skip(k & 7); }
+  for (R g : gs) while (g.more()) { u64 k = g.v(); if (k != (2 << 3 | 2)) { g.skip(k & 7); continue; }
+    R dn = g.sub(), I{0, 0}, A{0, 0}, O{0, 0}; while (dn.more()) { u64 q = dn.v(); if (q == (1 << 3 | 2)) I = dn.sub(); else if (q == (8 << 3 | 2)) A = dn.sub(); else if (q == (9 << 3 | 2)) O = dn.sub(); else dn.skip(q & 7); }
+    i64 id = 0, x = 0, y = 0; while (I.more()) { id += I.z(); y += A.z(); x += O.z(); f(id, i64(llround((oa + gran * y) * 1e-3)), i64(llround((oo + gran * x) * 1e-3))); } } }
+
 int main(int c, char** a) {
   if (c < 4) return 1;
   int fd = open(a[1], O_RDONLY); struct stat st; fstat(fd, &st); const u8* m = (const u8*)mmap(0, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
@@ -72,6 +78,14 @@ int main(int c, char** a) {
   // 檔案依 節點→路→關聯 排序：二分找分界
   auto firstOf = [&](int k) { size_t lo = 0, hi = blobs.size(); vector<u8> b; while (lo < hi) { size_t q = (lo + hi) / 2; inflateBlob(blobs[q], b); if (kind(b) >= k) hi = q; else lo = q + 1; } return lo; };
   size_t w0 = firstOf(1), r0 = firstOf(2); printf("blobs %zu ways %zu..%zu\n", blobs.size(), w0, r0); fflush(stdout);
+  // 地區遮罩
+  FILE* f = fopen(a[2], "rb"); double hd[3]; i32 dim[3]; if (!f || fread(hd, 8, 3, f) != 3 || fread(dim, 4, 3, f) != 3) return 1; vector<u64> mask(size_t(dim[0]) * dim[1]); if (fread(mask.data(), 8, mask.size(), f) != mask.size()) return 1; vector<string> names;
+  { string s; int ch; while ((ch = fgetc(f)) != EOF) { if (ch == '\n') names.push_back(s), s.clear(); else s += ch; } } fclose(f);
+  auto mkc = [&](i64 y, i64 x0) { double x = x0 * 1e-6; if (hd[1] < -30 && x > 100) return u64(0); int cx = clamp(int((x - hd[1]) / hd[2]), 0, dim[0] - 1), cy = clamp(int((y * 1e-6 - hd[0]) / hd[2]), 0, dim[1] - 1); return mask[size_t(cy) * dim[0] + cx]; };
+  // 來源檔遠大於要的範圍時（argv[4] = clip）：先記下範圍內的節點，只收碰到它們的路，省記憶體
+  vector<i64> keepIds; bool clip = c > 4 && string(a[4]) == "clip";
+  if (clip) { vector<vector<i64>> part(w0); par(0, w0, [&](size_t i, int) { static thread_local vector<u8> d; inflateBlob(blobs[i], d); eachDense(d, [&](i64 id, i64 y, i64 x) { if (mkc(y, x)) part[i].push_back(id); }); });
+    for (auto& v : part) { keepIds.insert(keepIds.end(), v.begin(), v.end()); vector<i64>().swap(v); } printf("clip nodes %zu\n", keepIds.size()); fflush(stdout); }
   vector<WayBuf> wb(r0 - w0);
   par(w0, r0, [&](size_t i, int) { static thread_local vector<u8> d; if (!inflateBlob(blobs[i], d)) { fprintf(stderr, "bad blob\n"); exit(1); }
     WayBuf& o = wb[i - w0]; R r{d.data(), d.data() + d.size()}; vector<string_view> st; vector<R> gs;
@@ -82,7 +96,8 @@ int main(int c, char** a) {
       while (w.more()) { u64 q = w.v(); if (q == (2 << 3 | 2)) ks = w.sub(); else if (q == (3 << 3 | 2)) vs = w.sub(); else if (q == (8 << 3 | 2)) rf = w.sub(); else w.skip(q & 7); }
       Tags t; string_view* T[] = {&t.highway,&t.area,&t.access,&t.foot,&t.motor_vehicle,&t.motorcar,&t.service,&t.oneway,&t.junction};
       while (ks.more() && vs.more()) { u32 kk = ks.v(), vv = vs.v(); if (key[kk] >= 0) *T[key[kk]] = st[vv]; }
-      int f = wayFlags(t); if (!f) continue; i64 id = 0; u32 n = 0; while (rf.more()) { id += rf.z(); o.refs.push_back(id); n++; } o.len.push_back(n); o.flag.push_back(f); } });
+      int f = wayFlags(t); if (!f) continue; i64 id = 0; u32 n = 0; size_t s0 = o.refs.size(); while (rf.more()) { id += rf.z(); o.refs.push_back(id); n++; }
+      if (clip && (!n || !(binary_search(keepIds.begin(), keepIds.end(), o.refs[s0]) || binary_search(keepIds.begin(), keepIds.end(), id)))) { o.refs.resize(s0); continue; } o.len.push_back(n); o.flag.push_back(f); } });
   size_t tot = 0, W = 0; for (auto& b : wb) tot += b.refs.size(), W += b.len.size();
   vector<i64> refs; refs.reserve(tot); vector<u32> wl; wl.reserve(W); vector<u8> wf; wf.reserve(W);
   for (auto& b : wb) { refs.insert(refs.end(), b.refs.begin(), b.refs.end()); wl.insert(wl.end(), b.len.begin(), b.len.end()); wf.insert(wf.end(), b.flag.begin(), b.flag.end()); b = WayBuf(); }
@@ -128,10 +143,7 @@ int main(int c, char** a) {
       if (best > 4.0) { kp[bi] = 1; stk.push_back({i, bi}); stk.push_back({bi, j}); } }
     E1 o{S, T, cla.size(), 0, tf(f0.first, f0.second)}; for (int k = 1; k < n - 1; k++) if (kp[k]) { cla.push_back(pa[k]); clo.push_back(po[k]); o.n++; } ce.push_back(o); }
   vector<E0>().swap(es); vector<u32>().swap(gp); vector<u32>().swap(deg); vector<u32>().swap(inc0); vector<u32>().swap(inc1); printf("merged edges %zu shape %zu\n", ce.size(), cla.size()); fflush(stdout);
-  // 地區遮罩
-  FILE* f = fopen(a[2], "rb"); double hd[3]; i32 dim[3]; if (!f || fread(hd, 8, 3, f) != 3 || fread(dim, 4, 3, f) != 3) return 1; vector<u64> mask(size_t(dim[0]) * dim[1]); if (fread(mask.data(), 8, mask.size(), f) != mask.size()) return 1; vector<string> names;
-  { string s; int ch; while ((ch = fgetc(f)) != EOF) { if (ch == '\n') names.push_back(s), s.clear(); else s += ch; } } fclose(f);
-  auto mk = [&](u32 q) { double x = lo[q] * 1e-6; if (hd[1] < -30 && x > 100) return u64(0); int cx = clamp(int((x - hd[1]) / hd[2]), 0, dim[0] - 1), cy = clamp(int((la[q] * 1e-6 - hd[0]) / hd[2]), 0, dim[1] - 1); return mask[size_t(cy) * dim[0] + cx]; };
+  auto mk = [&](u32 q) { return mkc(la[q], lo[q]); };
   const int Q = 4; auto qz = [&](i32 x) { return i32(llround(double(x) / Q)); };
   vector<u32> num(NN, ~0u);
   for (size_t r = 0; r < names.size(); r++) { u64 bit = 1ull << r; vector<u32> sel, nd;

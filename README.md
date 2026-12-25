@@ -24,7 +24,7 @@ Routes are calculated on the phone; this repository only hosts the data files.
 | Japan | 2026-12-25 | 9 | 105 MB | [`japan`](../../tree/japan) |
 | Spain | 2026-12-25 | 15 | 99 MB | [`spain`](../../tree/spain) |
 | United Kingdom | 2026-12-25 | 12 | 73 MB | [`uk`](../../tree/uk) |
-| United States | 2026-12-25 | 48 | 543 MB | [`usa`](../../tree/usa) |
+| United States | 2026-12-25 | 50 | 546 MB | [`usa`](../../tree/usa) |
 
 These use the compact `rpk-xz` format (`tools/build_regions.cpp`), unpacked to `.rpg` on the phone. Region borders: Natural Earth (public domain).
 
