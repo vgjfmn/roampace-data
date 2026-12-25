@@ -31,7 +31,9 @@ Offline road graphs for the RoamPace (隨心漫步) Android app, 2026-12-25. The
 | Arizona | 14.5 MB |
 | California | 42.5 MB |
 | New Mexico | 8.8 MB |
+| Alaska | 2.0 MB |
 | Oregon | 15.9 MB |
+| Hawaii | 1.1 MB |
 | Utah | 10.3 MB |
 | Wyoming | 6.9 MB |
 | Nevada | 8.8 MB |
